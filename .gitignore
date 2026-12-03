@@ -1,0 +1,6 @@
+dist/
+upstream/
+*.zip
+*.kpack.tar.zst
+__pycache__/
+.DS_Store

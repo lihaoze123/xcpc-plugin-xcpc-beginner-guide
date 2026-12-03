@@ -1,0 +1,67 @@
+name: Build & Release XCPC Beginner Guide Knowledge Pack
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional SemVer/CalVer override (default: YYYY.M.D)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "0 5 1 * *"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout plugin repo
+        uses: actions/checkout@v4
+        with:
+          path: plugin-repo
+
+      - name: Checkout xcpc-workstation (CLI)
+        uses: actions/checkout@v4
+        with:
+          repository: lihaoze123/xcpc-workstation
+          path: xcpc-workstation
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build xcpc CLI
+        working-directory: xcpc-workstation
+        env:
+          XCPC_SKIP_EMBED_FONTS: "1"
+        run: cargo build --release -p xcpc-mcp --bin xcpc
+
+      - name: Install zstd
+        run: sudo apt-get update && sudo apt-get install -y zstd
+
+      - name: Build and verify knowledge pack
+        working-directory: plugin-repo
+        env:
+          XCPC_BIN: ${{ github.workspace }}/xcpc-workstation/target/release/xcpc
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          VER="${INPUT_VERSION:-$(python3 -c 'import datetime as dt; n=dt.datetime.now(dt.timezone.utc); print(f"{n.year}.{n.month}.{n.day}")')}"
+          echo "VERSION=${VER}" >> "$GITHUB_ENV"
+          python3 scripts/build.py --version "${VER}" --out dist
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: plugin-repo
+        run: |
+          TAG="v${VERSION}"
+          ASSETS=(dist/xcpc-beginner-guide-${VERSION}.zip)
+          if [ -f "dist/xcpc-beginner-guide-media.kpack.tar.zst" ]; then
+            ASSETS+=(dist/xcpc-beginner-guide-media.kpack.tar.zst)
+          fi
+          gh release view "${TAG}" >/dev/null 2>&1 && \
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber || \
+            gh release create "${TAG}" "${ASSETS[@]}" \
+              --title "XCPC Beginner Guide ${VERSION}" \
+              --notes "Automated XCPC Beginner Guide offline knowledge_pack snapshot (NonCommercial-Repost by Resot)."
